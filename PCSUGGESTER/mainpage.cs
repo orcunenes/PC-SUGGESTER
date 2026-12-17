@@ -68,8 +68,12 @@ namespace PCSUGGESTER
         private void Calculate_Click(object sender, EventArgs e)
         {
             List<string> applist = new List<string>();
-            int bestgpuid = 0;
-            int bestcpuid = 0;
+            // The GPU and CPU tables are ordered from fastest to slowest,
+            // so the most demanding requirement is the one with the lowest ID.
+            long bestgpuid = long.MaxValue;
+            long bestcpuid = long.MaxValue;
+            string gpuname = null;
+            string cpuname = null;
             int ramcap = 0;
             foreach (object itemChecked in Programs.CheckedItems)
             {
@@ -79,53 +83,62 @@ namespace PCSUGGESTER
             {
                 applist.Add(itemChecked.ToString());
             }
-            foreach (var app in applist)
+            if (applist.Count == 0)
             {
-                string sql = "select * from APPS where APPNAME=" + app;
-                connect.connection.Open();
-                SQLiteCommand cmd = new SQLiteCommand(sql, connect.connection);
-                SQLiteDataReader reader = cmd.ExecuteReader();
-                while (reader.Read())
+                MessageBox.Show("Select at least one program or game first.");
+                return;
+            }
+
+            List<string> unknown = new List<string>();
+            connect.connection.Open();
+            try
+            {
+                foreach (var app in applist)
                 {
-                    string sql2 = "select * from GPU where CardName=" + reader["GPU"].ToString();
-                    connect.connection.Open();
-                    SQLiteCommand cmd2 = new SQLiteCommand(sql, connect.connection);
-                    SQLiteDataReader reader2 = cmd.ExecuteReader();
-                    while (reader2.Read())
+                    string sql = "select a.GPU, a.CPU, a.RAM, g.ID as GPUID, c.ID as CPUID from APPS a " +
+                                 "left join GPU g on g.CardName = a.GPU " +
+                                 "left join CPU c on c.CPUNAME = a.CPU " +
+                                 "where a.APPNAME = @app";
+                    using (SQLiteCommand cmd = new SQLiteCommand(sql, connect.connection))
                     {
-                        if (bestgpuid < Convert.ToInt32(reader2["ID"]))
+                        cmd.Parameters.AddWithValue("@app", app);
+                        using (SQLiteDataReader reader = cmd.ExecuteReader())
                         {
-                            bestgpuid = Convert.ToInt32(reader2["ID"]);
+                            if (!reader.Read())
+                            {
+                                unknown.Add(app);
+                                continue;
+                            }
+                            if (reader["GPUID"] != DBNull.Value && Convert.ToInt64(reader["GPUID"]) < bestgpuid)
+                            {
+                                bestgpuid = Convert.ToInt64(reader["GPUID"]);
+                                gpuname = reader["GPU"].ToString();
+                            }
+                            if (reader["CPUID"] != DBNull.Value && Convert.ToInt64(reader["CPUID"]) < bestcpuid)
+                            {
+                                bestcpuid = Convert.ToInt64(reader["CPUID"]);
+                                cpuname = reader["CPU"].ToString();
+                            }
+                            int appram;
+                            if (int.TryParse(reader["RAM"].ToString(), out appram) && appram > ramcap)
+                            {
+                                ramcap = appram;
+                            }
                         }
                     }
-                    reader2.Close();
-                    string sql3 = "select * from CPU where CPUNAME=" + reader["CPUNAME"].ToString();
-                    connect.connection.Open();
-                    SQLiteCommand cmd3 = new SQLiteCommand(sql, connect.connection);
-                    SQLiteDataReader reader3 = cmd.ExecuteReader();
-                    while (reader3.Read())
-                    {
-                        if (bestcpuid < Convert.ToInt32(reader3["ID"]))
-                        {
-                            bestcpuid = Convert.ToInt32(reader3["ID"]);
-                        }
-                    }
-                    reader3.Close();
-
-                    if (ramcap < Convert.ToInt32(reader["RAM"].ToString()))
-                    {
-                        ramcap = Convert.ToInt32(reader["RAM"].ToString());
-                    }
-                    string os = reader["OS"].ToString();
-
-
-                }//while ending
-                reader.Close();
+                }
+            }
+            finally
+            {
                 connect.connection.Close();
-            }//foreach ending
+            }
 
-
-
+            string result = string.Empty;
+            if (gpuname != null) result += "Graphics Card : " + gpuname + "\n";
+            if (cpuname != null) result += "CPU : " + cpuname + "\n";
+            if (ramcap > 0) result += "RAM : " + ramcap + " GB\n";
+            if (unknown.Count > 0) result += "\nNo requirements stored for: " + string.Join(", ", unknown);
+            MessageBox.Show(result, "Suggested PC");
 
         }
     }
